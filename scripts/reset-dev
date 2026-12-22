@@ -1,0 +1,16 @@
+#!/bin/bash
+# 清除模擬登入產生的測試資料。只要出現任何非測試帳號就拒絕執行，避免誤刪真實用戶的資料。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+sql() { "$HOME/.config/local-mock-db/sql" pgvector; }
+count=$(echo "select 'real=' || count(*) from dbx_gateway.users where account<>'admin' and account not like 'e2e-%' or display_name not like '测试用户 %';" | sql | grep -o 'real=[0-9]*') || { echo '無法核對用戶，未清除任何資料。'; exit 1; }
+[[ "$count" == real=0 ]] || { echo '發現非測試帳號，未清除任何資料。'; exit 1; }
+slugs=$(echo "select 'slug=' || slug from dbx_gateway.workspaces;" | sql | grep -o 'slug=w[a-z0-9]*' | cut -d= -f2 || true)
+scripts/compose --dev down
+for slug in $slugs; do
+  docker rm -f "dbxgw-ws-$slug" >/dev/null 2>&1 || true
+  docker network rm "dbxgw-net-$slug" >/dev/null 2>&1 || true
+  docker volume ls -q --filter "name=^dbxgw-data-$slug-g" | xargs -r docker volume rm >/dev/null
+done
+echo 'DROP SCHEMA dbx_gateway CASCADE;' | sql
+echo '已清除測試資料。'

@@ -1,0 +1,37 @@
+{{/* 共用片段。head：頁首資訊；nav：管理員為側欄、一般用戶為頂列；adminTop：操作結果與暫停提示；
+     csrf：防偽欄位；avatar：頭像；art：資料庫堆疊插圖，每頁最多使用一次；confirm：操作確認視窗。 */}}
+{{define "head"}}<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}｜DBX 工作区</title>{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}<link rel="icon" type="image/svg+xml" href="/assets/logo.svg"><link rel="stylesheet" href="/assets/style.css"></head>{{end}}
+
+{{define "nav"}}{{$nav := .Nav}}{{$awaiting := .Awaiting}}{{with .User}}<header class="{{if .Admin}}side{{else}}top{{end}}">
+  <a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="32" height="32">DBX 工作区</a>
+  {{if .Admin}}<nav aria-label="主导航">
+    <a href="/" {{if eq $nav "home"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>我的工作区</a>
+    <a href="/admin" {{if eq $nav "approvals"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5"/></svg>审批{{if $awaiting}}<span class="count" aria-label="{{$awaiting}} 条待处理">{{$awaiting}}</span>{{end}}</a>
+    <a href="/admin/users" {{if eq $nav "users"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.4-3.800 3-6 6.500-6s6.100 2.200 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2 .8 3.200 2.700 3.500 5.500"/></svg>用户</a>
+    <a href="/admin/releases" {{if eq $nav "releases"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></svg>版本</a>
+    <a href="/admin/log" {{if eq $nav "log"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/></svg>记录</a>
+  </nav>{{end}}
+  <div class="who">{{template "avatar" .}}<span class="name">{{.Name}}</span><form method="post" action="/logout">{{template "csrf" .CSRF}}<button class="icon" aria-label="退出登录" title="退出登录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg></button></form></div>
+</header>{{end}}{{end}}
+
+{{define "avatar"}}<span class="avatar t{{tint .Account}}" aria-hidden="true">{{if .Name}}{{initial .Name}}{{else}}{{initial .Account}}{{end}}</span>{{end}}
+
+{{define "adminTop"}}{{if .Notice}}<div class="note ok" role="status">{{.Notice}}</div>{{end}}
+{{if .Data.Paused}}<div class="note bad between"><span><strong>更新已暂停。</strong>{{.Data.Paused}}</span><form method="post" action="/admin/resume">{{template "csrf" .User.CSRF}}<button>重新尝试更新</button></form></div>{{end}}{{end}}
+
+{{define "csrf"}}<input type="hidden" name="csrf" value="{{.}}">{{end}}
+
+{{define "confirm"}}<dialog id="confirm" class="ask" aria-labelledby="ask-title"><h2 id="ask-title"></h2><p></p><div class="actions"><button type="button" data-close>取消</button><button type="button" class="primary" data-yes></button></div></dialog>{{end}}
+
+{{define "art"}}<svg class="art" viewBox="0 0 400 300" aria-hidden="true">
+  <defs>
+    <linearGradient id="a" x1="0" x2="1"><stop offset="0" stop-color="#6f7bf0"/><stop offset=".55" stop-color="#8f8df5"/><stop offset="1" stop-color="#5cc9d6"/></linearGradient>
+    <linearGradient id="b" x1="0" x2="1"><stop offset="0" stop-color="#b9bffb"/><stop offset=".6" stop-color="#d9d3fd"/><stop offset="1" stop-color="#b8edf1"/></linearGradient>
+    <radialGradient id="g"><stop offset="0" stop-color="#7c86f2" stop-opacity=".38"/><stop offset="1" stop-color="#7c86f2" stop-opacity="0"/></radialGradient>
+  </defs>
+  <ellipse cx="200" cy="262" rx="170" ry="34" fill="url(#g)"/>
+  <g class="disc d3"><path d="M96 196v36c0 18 46 32 104 32s104-14 104-32v-36z" fill="url(#a)"/><ellipse cx="200" cy="196" rx="104" ry="32" fill="url(#b)"/><circle cx="136" cy="238" r="4" fill="#fff"/><path d="M152 243c14 3 30 5 46 5" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".55"/></g>
+  <g class="disc d2"><path d="M96 134v36c0 18 46 32 104 32s104-14 104-32v-36z" fill="url(#a)" opacity=".94"/><ellipse cx="200" cy="134" rx="104" ry="32" fill="url(#b)"/><circle cx="136" cy="176" r="4" fill="#fff"/><path d="M152 181c10 2 20 3.500 30 4" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".55"/></g>
+  <g class="disc d1"><path d="M96 72v36c0 18 46 32 104 32s104-14 104-32V72z" fill="url(#a)" opacity=".9"/><ellipse cx="200" cy="72" rx="104" ry="32" fill="url(#b)"/><ellipse cx="200" cy="72" rx="62" ry="18" fill="#fff" opacity=".5"/><circle cx="136" cy="114" r="4" fill="#fff"/><path d="M152 119c17 4 36 5 56 5" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".55"/></g>
+  <g class="slip"><rect x="272" y="86" width="112" height="84" rx="12" fill="#fff" stroke="#dfe3fb"/><path d="M272 98a12 12 0 0 1 12-12h88a12 12 0 0 1 12 12v10H272z" fill="#eceefe"/><path d="M286 97h24M322 97h16M350 97h20" stroke="#7a84ea" stroke-width="4" stroke-linecap="round"/><path d="M286 122h24M322 122h16M350 122h20M286 138h18M322 138h16M350 138h14M286 154h24M322 154h12M350 154h20" stroke="#cdd3ee" stroke-width="4" stroke-linecap="round"/></g>
+</svg>{{end}}

@@ -1,0 +1,14 @@
+# 僅供本機測試：以模擬 IAM 取代公司 IAM。不得用於正式環境。
+services:
+  gateway:
+    ports: ["127.0.0.1:18091:18091"]
+    environment:
+      HAIER_IAM_HOST: http://127.0.0.1:18091
+      HAIER_IAM_CLIENT_ID: local-test
+      HAIER_IAM_CLIENT_SECRET: local-test
+      DBX_ADMIN_ACCOUNT: admin
+  mockiam:
+    build: {context: ., target: mockiam}
+    network_mode: service:gateway
+    read_only: true
+    cap_drop: [ALL]

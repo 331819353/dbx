@@ -1,0 +1,9 @@
+{{/* 紀錄頁：最近 100 筆操作，由新到舊，可依關鍵字篩選。 */}}
+{{template "head" .}}<body>{{template "nav" .}}
+<main><div class="title"><h1>记录</h1><p>最近 100 条登录、审批与工作区操作</p></div>
+{{template "adminTop" .}}
+<div class="card flush"><div class="toolbar"><h2>操作记录</h2><input type="search" data-filter="log" placeholder="搜索人员、操作或对象" aria-label="搜索人员、操作或对象"></div>
+<div class="scroll"><table id="log"><thead><tr><th>操作者</th><th>操作</th><th>对象</th><th>说明</th><th>时间</th></tr></thead><tbody>
+{{range .Data.Audit}}<tr data-key="{{.Actor}} {{.ActorName}} {{.Action}} {{.Target}} {{.Detail}}"><td class="nowrap"><div class="person"><span class="avatar small t{{tint .Actor}}" aria-hidden="true">{{initial .ActorName}}</span>{{.ActorName}}</div></td><td class="nowrap"><span class="tag {{with tone .Action}}{{.}}{{else}}off{{end}}">{{.Action}}</span></td><td class="nowrap">{{.Target}}</td><td>{{.Detail}}</td><td class="nowrap sub">{{time .At}}</td></tr>{{end}}
+</tbody></table></div><p class="nomatch sub" hidden>没有符合的记录，请换个关键词。</p></div>
+</main><script src="/assets/admin.js"></script></body></html>

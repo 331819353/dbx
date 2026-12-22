@@ -1,0 +1,50 @@
+# 只啟動閘道與容器控制程式。PostgreSQL 使用既有的 mock-pgvector，不在此處建立任何資料庫。
+name: dbx-gateway
+services:
+  controller:
+    build: {context: ., target: controller}
+    restart: unless-stopped
+    environment:
+      CONTROLLER_TOKEN: ${CONTROLLER_TOKEN:?請先執行 scripts/setup}
+      DBX_IMAGE_REPOSITORY: ${DBX_IMAGE_REPOSITORY:-t8y2/dbx}
+      WORKSPACE_MEMORY_MB: ${WORKSPACE_MEMORY_MB:-1024}
+      WORKSPACE_CPUS: ${WORKSPACE_CPUS:-2}
+      WORKSPACE_SUBNET_PREFIX: ${WORKSPACE_SUBNET_PREFIX:-10.213}
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [control]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+  gateway:
+    build: {context: ., target: gateway}
+    container_name: dbxgw-gateway
+    restart: unless-stopped
+    depends_on: [controller]
+    ports: ["${GATEWAY_BIND:-127.0.0.1:8359}:8080"]
+    environment:
+      GATEWAY_PORTAL_URL: ${GATEWAY_PORTAL_URL:-http://127.0.0.1:8359}
+      GATEWAY_WORKSPACE_URL: ${GATEWAY_WORKSPACE_URL:-}
+      GATEWAY_MASTER_KEY: ${GATEWAY_MASTER_KEY:?請先執行 scripts/setup}
+      CONTROLLER_TOKEN: ${CONTROLLER_TOKEN:?請先執行 scripts/setup}
+      DBX_INITIAL_VERSION: ${DBX_INITIAL_VERSION:-0.6.84}
+      DBX_IMAGE_REPOSITORY: ${DBX_IMAGE_REPOSITORY:-t8y2/dbx}
+      DBX_ADMIN_ACCOUNT: ${DBX_ADMIN_ACCOUNT:-}
+      WORKSPACE_IDLE_TIMEOUT: ${WORKSPACE_IDLE_TIMEOUT:-30m}
+      SESSION_LIFETIME: ${SESSION_LIFETIME:-12h}
+      HAIER_IAM_HOST: ${HAIER_IAM_HOST:-}
+      HAIER_IAM_CLIENT_ID: ${HAIER_IAM_CLIENT_ID:-}
+      HAIER_IAM_CLIENT_SECRET: ${HAIER_IAM_CLIENT_SECRET:-}
+      HAIER_IAM_ACCOUNT_PATH: ${HAIER_IAM_ACCOUNT_PATH:-userName}
+      DB_HOST: ${GATEWAY_DB_HOST:-mock-pgvector}
+      DB_PORT: ${GATEWAY_DB_PORT:-5432}
+      DB_SSLMODE: ${GATEWAY_DB_SSLMODE:-prefer}
+      DB_NAME: ${MOCK_PGVECTOR_DATABASE:?缺少資料庫設定}
+      DB_USER: ${MOCK_PGVECTOR_USER:?缺少資料庫設定}
+      DB_PASSWORD: ${MOCK_PGVECTOR_PASSWORD:?缺少資料庫設定}
+    networks: [control, mock-data]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+networks:
+  control: {internal: true}
+  mock-data: {external: true}

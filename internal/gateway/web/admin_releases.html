@@ -1,0 +1,26 @@
+{{/* 版本頁：上方是目前版本與更新操作，右側自動帶出官方最新版本，確認後即可切換；下方是更新流程與版本歷史。準備期間每 3 秒重新整理。 */}}
+{{template "head" .}}<body>{{template "nav" .}}{{$d := .Data}}
+<main><div class="title"><h1>版本</h1><p>所有工作区跟随同一个批准版本</p></div>
+{{template "adminTop" .}}
+<section class="card release">
+  <div><p class="sub">当前批准的版本</p><p class="figure">{{if $d.Approved}}{{$d.Approved}}{{else}}准备中{{end}}</p>
+    {{if $d.Behind}}<span class="tag warn">{{$d.Behind}} 个工作区等待更新</span>{{end}}</div>
+  <div class="upgrade">
+    {{if $d.Job.Running}}<h2>正在切换到 {{$d.Job.Version}}</h2><p class="sub" role="status">{{$d.Job.Message}}，页面会自动刷新</p>
+    {{else if $d.HasNew}}<h2>发现新版本 {{$d.Latest}}</h2><p class="sub">确认后先试运行，通过才会切换</p>
+    {{else if $d.Latest}}<h2><span class="state ok">已是最新版本</span></h2><p class="sub">有新版本时会显示在这里</p>
+    {{else}}<h2>尚未获取到官方版本</h2><p class="sub">请检查更新，或稍后再试</p>{{end}}
+    {{if and $d.Job.Version (not $d.Job.Running)}}<p class="sub">上次切换 {{$d.Job.Version}}：{{$d.Job.Message}}</p>{{end}}
+    {{if not $d.Job.Running}}<div class="actions">
+      {{if $d.HasNew}}<form method="post" action="/admin/publish" data-confirm="将先用空白数据试运行 {{$d.Latest}}，通过后自动更新闲置的工作区，正在使用的不受影响。">{{template "csrf" .User.CSRF}}<input type="hidden" name="version" value="{{$d.Latest}}"><button class="primary">切换到 {{$d.Latest}}</button></form>{{end}}
+      <form method="post" action="/admin/check">{{template "csrf" .User.CSRF}}<button>检查更新</button></form></div>{{end}}
+    {{if $d.CheckedAt}}<p class="sub">最近检查 {{time $d.CheckedAt}}，每 6 小时自动检查一次</p>{{end}}
+  </div>
+</section>
+<div class="halves">
+  <section class="card"><h2>更新如何进行</h2><ol class="flow">
+    <li><strong>试运行</strong><p>先用空白数据启动新版本，确认可以正常运行。</p></li>
+    <li><strong>逐个更新</strong><p>只更新闲置的工作区，不打断正在使用的人。</p></li>
+    <li><strong>保留旧数据</strong><p>每个工作区都先复制数据再更新。失败时沿用原版本，并暂停后续更新。</p></li></ol></section>
+  <section class="card"><h2>版本历史</h2><ul class="feed">{{range $d.Releases}}<li><div><strong>{{.Version}}</strong><p class="sub">{{time .CreatedAt}}</p></div>{{if eq .Version $d.Approved}}<span class="tag ok">使用中</span>{{else if eq .Status "failed"}}<span class="tag bad">未通过</span>{{else}}<span class="tag off">旧版本</span>{{end}}</li>{{else}}<li class="sub">还没有准备完成的版本。</li>{{end}}</ul></section>
+</div>{{template "confirm"}}</main><script src="/assets/admin.js"></script></body></html>

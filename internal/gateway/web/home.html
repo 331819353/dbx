@@ -1,0 +1,44 @@
+{{/* 首頁：有權限時顯示入口、工作區狀態與使用提示；沒有權限時顯示申請，待審批時沿用同一版面並標示進度。 */}}
+{{template "head" .}}<body>{{template "nav" .}}
+{{$csrf := .User.CSRF}}{{$r := .Data.Request}}{{$pending := false}}{{if $r}}{{$pending = eq $r.Status "pending"}}{{end}}
+<main>
+{{if .Notice}}<div class="note ok" role="status">{{.Notice}}</div>{{end}}
+{{if .User.Allowed}}
+<section class="hero"><div class="lead">
+  <h1>{{.User.Name}}，<br>你的工作区{{if .Data.HasInstance}}已就绪{{else}}可以启用了{{end}}</h1>
+  <p>{{if .Data.HasInstance}}连接配置与查询记录都保存在你的专属空间，其他人看不到。{{else}}首次进入时会创建只属于你的空间，通常只需几秒。{{end}}</p>
+  <form method="post" action="/open">{{template "csrf" $csrf}}<button class="primary large">进入 DBX</button></form>
+</div>{{template "art"}}</section>
+{{if .Data.HasInstance}}<dl class="facts">
+  <div><dt>当前状态</dt><dd>{{if .Data.Running}}<span class="state ok">运行中</span>{{else}}<span class="state off">休眠中</span>{{end}}</dd></div>
+  <div><dt>DBX 版本</dt><dd>{{.Data.Version}}</dd></div>
+  <div><dt>最后活动</dt><dd>{{if .Data.LastActive}}{{time .Data.LastActive}}{{else}}尚无活动{{end}}</dd></div>
+</dl>{{end}}
+<section class="tips"><h2>使用前先知道</h2><ul>
+  <li><strong>闲置会自动休眠</strong><p>再次进入就会恢复，已保存的数据不受影响。</p></li>
+  <li><strong>记得保存密码与提交事务</strong><p>休眠后，未保存的密码与未提交的事务会消失。</p></li>
+  <li><strong>连接这台主机的数据库</strong><p>主机请填 <code>host.docker.internal</code>，不要填 <code>127.0.0.1</code>。</p></li>
+</ul></section>
+{{else}}
+{{if $r}}{{if eq $r.Status "rejected"}}<p class="note bad"><strong>上次申请未通过：</strong>{{$r.Note}}</p>{{else if eq $r.Status "approved"}}<p class="note warn">使用权限已被收回，工作区数据仍保留。重新申请后即可继续使用。</p>{{end}}{{end}}
+<section class="hero apply"><div class="lead">
+  <h1>申请使用权限</h1>
+  <p>批准后，你会有一个专属的数据库工作区，直接在浏览器里连接与查询。</p>
+  {{template "art"}}
+</div>
+<div class="sheet-card">{{if $pending}}
+  <span class="state warn">正在等待管理员审批</span>
+  <blockquote>{{$r.Purpose}}</blockquote>
+  <p class="sub">{{time $r.CreatedAt}} 提交</p>
+  <form method="post" action="/request/withdraw">{{template "csrf" $csrf}}<button class="block">撤回申请</button></form>
+{{else}}<form class="request" method="post" action="/request">{{template "csrf" $csrf}}
+  <label for="purpose">你要用 DBX 做什么？</label>
+  <textarea id="purpose" name="purpose" required minlength="2" maxlength="500" placeholder="例如：查询报表数据库，排查数据差异"></textarea>
+  <button class="primary large block">提交申请</button>
+</form>{{end}}</div></section>
+<ol class="steps">
+  <li {{if $pending}}class="done"{{else}}aria-current="step"{{end}}><strong>说明用途</strong><p>让管理员知道你要查什么数据</p></li>
+  <li {{if $pending}}aria-current="step"{{end}}><strong>等待审批</strong><p>批准后，这个页面会出现入口</p></li>
+  <li><strong>开始使用</strong><p>系统会创建只属于你的工作区</p></li>
+</ol>{{end}}
+</main></body></html>

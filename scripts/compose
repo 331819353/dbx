@@ -1,0 +1,7 @@
+#!/bin/bash
+# 帶入共用資料庫設定後執行 docker compose。加上 --dev 會改用模擬 IAM。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+files=(-f compose.yaml)
+if [[ "${1:-}" == --dev ]]; then files+=(-f compose.dev.yaml); shift; fi
+exec docker compose --env-file "$HOME/.config/local-mock-db/connections.env" --env-file .env "${files[@]}" "$@"

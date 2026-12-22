@@ -1,0 +1,8 @@
+#!/bin/bash
+# 首次建立 .env 並產生隨機密鑰；檔案已存在時不做任何修改。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -e .env ]]; then echo '.env 已存在，未修改。'; exit 0; fi
+umask 077
+sed -e "s/^GATEWAY_MASTER_KEY=$/&$(openssl rand -hex 32)/" -e "s/^CONTROLLER_TOKEN=$/&$(openssl rand -hex 32)/" .env.example > .env
+echo '已建立 .env。請填寫 IAM 設定與管理員帳號。'

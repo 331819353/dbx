@@ -1,0 +1,14 @@
+{{/* 審批頁：左側處理待審批的申請，右側是最近處理的結果。拒絕需要填寫原因，因此按下後才展開。 */}}
+{{template "head" .}}<body>{{template "nav" .}}{{$csrf := .User.CSRF}}{{$d := .Data}}
+<main><div class="title"><h1>审批</h1><p>{{if $d.Awaiting}}{{$d.Awaiting}} 条申请等待处理{{else}}全部处理完了{{end}}</p></div>
+{{template "adminTop" .}}
+<div class="with-aside">
+{{if $d.Pending}}<div class="stack">{{range $d.Pending}}<article class="card ticket">
+  <header>{{template "avatar" .}}<div><h2>{{if .Name}}{{.Name}}{{else}}{{.Account}}{{end}}</h2><p class="sub"><span>{{.Account}}</span></p></div><time class="sub">{{time .CreatedAt}}</time></header>
+  <blockquote>{{.Purpose}}</blockquote>
+  <footer><form method="post" action="/admin/approve">{{template "csrf" $csrf}}<input type="hidden" name="id" value="{{.ID}}"><button class="primary">批准</button></form>
+  <details><summary class="button">拒绝</summary><form method="post" action="/admin/reject">{{template "csrf" $csrf}}<input type="hidden" name="id" value="{{.ID}}"><input name="note" required maxlength="500" placeholder="拒绝原因，申请人会看到" aria-label="拒绝原因"><button class="danger">确认拒绝</button></form></details></footer>
+</article>{{end}}</div>
+{{else}}<div class="card empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5"/></svg><h2>没有待审批的申请</h2><p class="sub">有人提交申请后会显示在这里，左侧导航也会显示数量。</p></div>{{end}}
+<aside class="card"><h2>最近处理</h2>{{if $d.Decided}}<ul class="feed">{{range $d.Decided}}<li>{{template "avatar" .}}<div><strong>{{if .Name}}{{.Name}}{{else}}{{.Account}}{{end}}</strong><p class="sub clip">{{if eq .Status "rejected"}}{{.Note}}{{else}}{{.Purpose}}{{end}}</p><time class="sub">{{time .CreatedAt}}</time></div>{{if eq .Status "approved"}}<span class="tag ok">已批准</span>{{else}}<span class="tag bad">已拒绝</span>{{end}}</li>{{end}}</ul>{{else}}<p class="sub">处理过的申请会列在这里。</p>{{end}}</aside>
+</div></main><script src="/assets/admin.js"></script></body></html>
