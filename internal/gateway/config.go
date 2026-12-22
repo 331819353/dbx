@@ -17,7 +17,6 @@ import (
 type Config struct {
 	Listen                                        string
 	Portal                                        *url.URL
-	workspaceScheme, workspacePost                string
 	MasterKey                                     []byte
 	ControllerURL, ControllerToken                string
 	IAM                                           *haieriam.Client
@@ -56,15 +55,6 @@ func LoadConfig() (Config, error) {
 	if c.Portal, err = origin(env("GATEWAY_PORTAL_URL", "")); err != nil {
 		return c, err
 	}
-	pattern, err := origin(strings.Replace(env("GATEWAY_WORKSPACE_URL", "http://{slug}.dbx.localhost:8359"), "{slug}", "slug-placeholder", 1))
-	if err != nil {
-		return c, err
-	}
-	pre, post, ok := strings.Cut(pattern.Host, "slug-placeholder")
-	if !ok || pre != "" || !strings.HasPrefix(post, ".") {
-		return c, errors.New("GATEWAY_WORKSPACE_URL 必须以 {slug} 作为第一段子网域")
-	}
-	c.workspaceScheme, c.workspacePost = pattern.Scheme, post
 	if c.MasterKey = []byte(os.Getenv("GATEWAY_MASTER_KEY")); len(c.MasterKey) < 32 {
 		return c, errors.New("GATEWAY_MASTER_KEY 至少需要 32 个字符")
 	}
@@ -95,13 +85,10 @@ func LoadConfig() (Config, error) {
 	return c, nil
 }
 
-// workspaceURL 組合工作區網址。
-func (c Config) workspaceURL(slug, path string) string {
-	return c.workspaceScheme + "://" + slug + c.workspacePost + path
-}
+// https 判斷對外是否使用 HTTPS，用來決定 Cookie 的前綴與 Secure 屬性。
+func (c Config) https() bool { return c.Portal.Scheme == "https" }
 
-// slugFromHost 由請求主機名取出工作區代號。
-func (c Config) slugFromHost(host string) (string, bool) {
-	slug, ok := strings.CutSuffix(strings.ToLower(host), c.workspacePost)
-	return slug, ok && ctlapi.SlugPattern.MatchString(slug)
+// workspaceURL 組合工作區網址。工作區與入口共用同一個 IP（或網域）與連接埠，只以路徑區分。
+func (c Config) workspaceURL(slug, path string) string {
+	return c.Portal.String() + ctlapi.BasePath(slug) + path
 }

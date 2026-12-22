@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """本機端到端測試。需先以 scripts/compose --dev 啟動，且 WORKSPACE_IDLE_TIMEOUT 設為 20s。
-階段一驗證登入、審批、隔離與安全邊界；update 階段驗證更新與還原。只使用測試帳號 admin、e2e-alice、e2e-bob。"""
-import http.client, json, re, subprocess, sys, time, urllib.parse as U
+階段一驗證登入、審批、隔離與安全邊界；update 階段驗證更新與還原。只使用測試帳號 admin、e2e-alice、e2e-bob。
+環境變數：E2E_PORTAL 為入口的 IP:連接埠，E2E_GATEWAY 為閘道容器名，E2E_DB 為閘道使用的資料庫，E2E_PG_HOST 為容器可連到的 PostgreSQL 主機。"""
+import http.client, json, os, re, subprocess, sys, time, urllib.parse as U
 
-PORTAL = "127.0.0.1:8359"
+PORTAL = os.environ.get("E2E_PORTAL", "127.0.0.1:8359")
+GATEWAY = os.environ.get("E2E_GATEWAY", "dbxgw-gateway")
+PG_HOST = os.environ.get("E2E_PG_HOST", "host.docker.internal")
 passed = 0
 
 
@@ -17,7 +20,7 @@ def check(ok, name, info=""):
 
 
 class Browser:
-    """以主機名稱分隔 Cookie 的最小瀏覽器，所有主機都連到本機。"""
+    """依主機名稱與路徑分隔 Cookie 的最小瀏覽器，行為與真實瀏覽器一致。"""
 
     def __init__(self):
         self.jar = {}
@@ -25,18 +28,24 @@ class Browser:
     def req(self, url, method="GET", body=None, headers=None, html=True, timeout=100):
         u = U.urlsplit(url)
         h = {"Host": u.netloc, "Accept": "text/html" if html else "application/json", **(headers or {})}
-        cookies = [f"{k}={v}" for k, (v, p) in self.jar.get(u.hostname, {}).items() if u.path.startswith(p)]
+        cookies = [f"{k}={v}" for (k, p), v in self.jar.get(u.hostname, {}).items() if (u.path or "/").startswith(p)]
         if cookies:
             h["Cookie"] = "; ".join(cookies)
-        c = http.client.HTTPConnection("127.0.0.1", u.port, timeout=timeout)
+        c = http.client.HTTPConnection(u.hostname, u.port, timeout=timeout)
         c.request(method, (u.path or "/") + ("?" + u.query if u.query else ""), body, h)
         r = c.getresponse()
         for v in r.headers.get_all("Set-Cookie") or []:
             name, value = v.split(";")[0].split("=", 1)
             path = re.search(r"[Pp]ath=([^;]+)", v)
             jar = self.jar.setdefault(u.hostname, {})
-            jar.pop(name, None) if "Max-Age=0" in v else jar.update({name: (value, path[1] if path else "/")})
+            key = (name, path[1] if path else "/")
+            jar.pop(key, None) if "Max-Age=0" in v else jar.update({key: value})
         return r.status, r.headers, r.read().decode(errors="replace")
+
+    def session(self, base):
+        """讀取指定工作區的會話 Cookie。"""
+        u = U.urlsplit(base)
+        return self.jar[u.hostname]["dbxgw_workspace", u.path + "/"]
 
     def follow(self, url, **kw):
         """跟隨跳轉並處理測試 IAM 與等待頁，回傳最後網址與內容。"""
@@ -78,8 +87,13 @@ class Browser:
 
 def sql(q):
     """直接查詢既有 PostgreSQL，用於核對結果。"""
-    import os
-    return subprocess.run([os.path.expanduser("~/.config/local-mock-db/sql"), "pgvector"], input=q, text=True, capture_output=True, check=True).stdout
+    database = [os.environ["E2E_DB"]] if "E2E_DB" in os.environ else []
+    return subprocess.run([os.path.expanduser("~/.config/local-mock-db/sql"), "postgres", *database], input=q, text=True, capture_output=True, check=True).stdout
+
+
+def slug_of(base):
+    """由工作區網址取出代號。"""
+    return base.rsplit("/", 1)[1]
 
 
 def state(slug):
@@ -98,12 +112,12 @@ def member(admin, account):
         rid = re.search(rf'>{account}<.*?action="/admin/approve".*?name="id" value="(\d+)"', page, re.S)[1]
         admin.post("/admin/approve", id=rid)
     s, url, _ = b.post("/open")
-    check(s == 200 and ".dbx.localhost" in url, account + " 進入 DBX", f"{s} {url}")
+    check(s == 200 and url.startswith(f"http://{PORTAL}/w/"), account + " 進入 DBX", f"{s} {url}")
     return b, url.rstrip("/")
 
 
 def connection(name):
-    return {"id": name, "name": name, "db_type": "postgres", "driver_profile": "postgres", "host": "host.docker.internal", "port": 5432,
+    return {"id": name, "name": name, "db_type": "postgres", "driver_profile": "postgres", "host": PG_HOST, "port": 5432,
             "username": "nobody", "password": "", "database": "mock_data", "save_password": False}
 
 
@@ -116,7 +130,7 @@ def names(b, base):
 def basic():
     anon = Browser()
     check("使用公司账号登录" in anon.req(f"http://{PORTAL}/")[2], "未登入只看到登入頁")
-    check(anon.req("http://evil.example:8359/")[0] == 421, "拒絕未知主機")
+    check(anon.req(f"http://{PORTAL}/", headers={"Host": "evil.example:8359"})[0] == 421, "拒絕未知主機")
     admin = Browser()
     check('href="/admin"' in admin.login("admin")[2], "管理員登入")
     alice = Browser()
@@ -134,21 +148,19 @@ def basic():
         s, v = who.api(base, "/api/connection/save", {"configs": [connection(n)]})
         check(s == 200, n + " 儲存連線", f"{s} {v}")
     check(names(alice, a) == ["alice-db"] and names(bob, b) == ["bob-db"], "兩人的連線互相隔離")
-    stolen = Browser()
-    stolen.jar[U.urlsplit(b).hostname] = dict(alice.jar[U.urlsplit(a).hostname])
-    check(stolen.api(b, "/api/connection/list")[0] == 401, "Alice 的會話不能用於 Bob 的工作區")
+    check(Browser().api(b, "/api/connection/list", headers={"Cookie": "dbxgw_workspace=" + alice.session(a)})[0] == 401, "Alice 的會話不能用於 Bob 的工作區")
     check(alice.follow(b + "/")[0] == 403, "Alice 不能進入 Bob 的工作區")
-    check(alice.api(a, "/api/connection/list", headers={"Origin": b})[0] == 403, "拒絕其他工作區發來的請求")
+    check(alice.api(a, "/api/connection/list", headers={"Origin": "http://evil.example"})[0] == 403, "拒絕其他網站發來的請求")
     check(alice.api(a, "/api/auth/change-password", {})[0] == 403, "不能修改 DBX 內部密碼")
     check(dbx_cookie_hidden(alice, a), "內部會話不外洩")
-    slug_a, slug_b = (U.urlsplit(x).hostname.split(".")[0] for x in (a, b))
+    slug_a, slug_b = (slug_of(x) for x in (a, b))
     ip = subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", "dbxgw-ws-" + slug_b], text=True, capture_output=True).stdout.strip()
-    direct = subprocess.run(["docker", "run", "--rm", "--network", "dbxgw-net-" + slug_a, "alpine", "wget", "-T", "3", "-qO-", f"http://{ip}:4224/api/connection/list"], text=True, capture_output=True)
+    direct = subprocess.run(["docker", "run", "--rm", "--network", "dbxgw-net-" + slug_a, "alpine", "wget", "-T", "3", "-qO-", f"http://{ip}:4224/w/{slug_b}/api/connection/list"], text=True, capture_output=True)
     check(direct.returncode != 0 and "bob" not in direct.stdout, "繞過閘道也讀不到其他工作區", direct.stderr.strip()[-60:])
     # 長連線：收回權限後必須立即中斷。
     u = U.urlsplit(b)
-    c = http.client.HTTPConnection("127.0.0.1", u.port, timeout=12)
-    c.request("GET", "/api/events", headers={"Host": u.netloc, "Accept": "text/event-stream", "Cookie": "dbxgw_workspace=" + bob.jar[u.hostname]["dbxgw_workspace"][0]})
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=12)
+    c.request("GET", u.path + "/api/events", headers={"Host": u.netloc, "Accept": "text/event-stream", "Cookie": "dbxgw_workspace=" + bob.session(b)})
     r = c.getresponse()
     check(r.status == 200, "事件串流可用")
     uid = sql("select 'id=' || id from dbx_gateway.users where account='e2e-bob';")
@@ -180,25 +192,25 @@ def websocket(b, base):
     """確認 WebSocket 可升級，且拒絕其他來源。"""
     import socket
     u = U.urlsplit(base)
-    for origin, want in ((base, " 101 "), ("http://evil.dbx.localhost:8359", " 403 ")):
-        with socket.create_connection(("127.0.0.1", u.port), 10) as c:
-            c.sendall((f"GET /api/redis/pubsub/ws?connectionId=none&monitor=false HTTP/1.1\r\nHost: {u.netloc}\r\nOrigin: {origin}\r\n"
+    for origin, want in ((f"{u.scheme}://{u.netloc}", " 101 "), ("http://evil.example", " 403 ")):
+        with socket.create_connection((u.hostname, u.port), 10) as c:
+            c.sendall((f"GET {u.path}/api/redis/pubsub/ws?connectionId=none&monitor=false HTTP/1.1\r\nHost: {u.netloc}\r\nOrigin: {origin}\r\n"
                        "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==\r\n"
-                       f"Cookie: dbxgw_workspace={b.jar[u.hostname]['dbxgw_workspace'][0]}\r\n\r\n").encode())
+                       f"Cookie: dbxgw_workspace={b.session(base)}\r\n\r\n").encode())
             line = c.recv(200).split(b"\r\n")[0].decode()
         check(want in line, "WebSocket" + (" 可用" if "101" in want else " 拒絕其他來源"), line)
 
 
 def dbx_cookie_hidden(b, base):
     """確認瀏覽器從未收到 DBX 的內部 Cookie。"""
-    return all("dbx_session" not in jar for jar in b.jar.values())
+    return all(name != "dbx_session" for jar in b.jar.values() for name, _ in jar)
 
 
 def update():
     admin = Browser()
     admin.login("admin")
     alice, a = member(admin, "e2e-alice")
-    slug = U.urlsplit(a).hostname.split(".")[0]
+    slug = slug_of(a)
     before = names(alice, a)
     old = state(slug)
     s, _, t = admin.post("/admin/publish", version="0.6.84")
@@ -261,7 +273,7 @@ def ops():
     admin.login("admin")
     alice, a = member(admin, "e2e-alice")
     bob, b = member(admin, "e2e-bob")
-    slug_a, slug_b = (U.urlsplit(x).hostname.split(".")[0] for x in (a, b))
+    slug_a, slug_b = (slug_of(x) for x in (a, b))
     s, v = alice.api(a, "/api/connection/test", {"config": {**connection("probe"), "password": "wrong"}})
     check("password authentication failed" in json.dumps(v), "容器可連到主機上的 PostgreSQL（以錯誤密碼驗證）", f"{s} {v}")
     admin.post("/admin/mode", workspace=slug_a, mode="always")
@@ -273,7 +285,7 @@ def ops():
     s, v = bob.api(b, "/api/database-backups", {"action": "save", "schedule": schedule})
     check(s == 200, "建立定時備份", f"{s} {v}")
     websocket(alice, a)
-    subprocess.run(["docker", "restart", "-t", "5", "dbxgw-gateway"], check=True, capture_output=True)
+    subprocess.run(["docker", "restart", "-t", "5", GATEWAY], check=True, capture_output=True)
     end = time.time() + 20
     while time.time() < end:
         try:

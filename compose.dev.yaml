@@ -10,5 +10,7 @@ services:
   mockiam:
     build: {context: ., target: mockiam}
     network_mode: service:gateway
+    environment:
+      MOCKIAM_CALLBACK: ${GATEWAY_PORTAL_URL:-http://127.0.0.1:8359}/idp/callback
     read_only: true
     cap_drop: [ALL]

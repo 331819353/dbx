@@ -112,7 +112,9 @@ func parseURL(value string, callback bool) (*url.URL, error) {
 	switch u.Scheme {
 	case "https":
 	case "http":
-		if ipErr != nil || !ip.IsLoopback() || callback && !ip.Is4() {
+		// IAM 本身只允許在本機以 HTTP 測試。回調另外允許內網 IPv4，供沒有網域與憑證的內網部署使用；
+		// 公網位址與主機名稱仍須使用 HTTPS，避免授權碼經公網明文傳輸。
+		if ipErr != nil || callback && (!ip.Is4() || !ip.IsLoopback() && !ip.IsPrivate()) || !callback && !ip.IsLoopback() {
 			return nil, ErrUnavailable
 		}
 	default:

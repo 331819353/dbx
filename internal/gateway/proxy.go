@@ -133,30 +133,31 @@ func isNavigation(r *http.Request) bool {
 		!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/mcp")
 }
 
-// sameOrigin 拒絕其他網站與其他工作區子網域發來的請求。
-// 各工作區屬於同一站點，SameSite Cookie 無法區分，因此必須核對 Origin。
-func (s *Server) sameOrigin(r *http.Request, slug string) bool {
+// sameOrigin 拒絕其他網站發來的請求。同一 IP 的其他連接埠對瀏覽器而言是同一站點，
+// SameSite Cookie 無法區分，因此必須核對含連接埠的 Origin。
+// 各工作區與入口來源相同，此檢查無法區分它們；工作區之間由會話歸屬隔離。
+func (s *Server) sameOrigin(r *http.Request) bool {
 	if o := r.Header.Get("Origin"); o != "" {
-		return strings.EqualFold(o, s.cfg.workspaceURL(slug, ""))
+		return strings.EqualFold(o, s.cfg.Portal.String())
 	}
 	site := r.Header.Get("Sec-Fetch-Site")
 	return site == "" || site == "same-origin" || site == "none" || isNavigation(r)
 }
 
-// serveWorkspace 驗證會話與權限後，把請求轉給該用戶的 DBX。
+// serveWorkspace 驗證會話與權限後，把請求轉給該用戶的 DBX。r 的路徑已去除工作區前綴。
 func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request, slug string) {
-	https := s.cfg.workspaceScheme == "https"
+	https, cookiePath := s.cfg.https(), workspaceCookiePath(slug)
 	if r.URL.Path == enterPath {
 		s.acceptTicket(w, r, slug)
 		return
 	}
-	if !s.sameOrigin(r, slug) {
+	if !s.sameOrigin(r) {
 		apiError(w, http.StatusForbidden, "CROSS_ORIGIN", "已拒绝跨来源请求")
 		return
 	}
 	var ws workspaceSession
 	err := error(pgx.ErrNoRows)
-	if secret := readCookie(r, workspaceCookie, https); secret != "" {
+	if secret := readCookie(r, workspaceCookie, cookiePath, https); secret != "" {
 		ws, err = s.store.workspaceSession(r.Context(), digest(secret), slug)
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -194,7 +195,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request, slug str
 			apiError(w, http.StatusServiceUnavailable, "LOGOUT_FAILED", "退出登录失败，请重试")
 			return
 		}
-		http.SetCookie(w, secureCookie(workspaceCookie, "", https, -1))
+		http.SetCookie(w, secureCookie(workspaceCookie, "", cookiePath, https, -1))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 		return
@@ -232,20 +233,20 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request, slug str
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	defer s.live.add(liveRequest{digest: ws.Digest, parent: ws.Parent, slug: slug, user: ws.UserID, cancel: cancel})()
-	s.proxy(slug, target, https).ServeHTTP(w, r.WithContext(ctx))
+	s.proxy(slug, target).ServeHTTP(w, r.WithContext(ctx))
 }
 
 // proxy 建立反向代理：以內部會話取代用戶 Cookie，並攔下 DBX 自己的會話 Cookie。
-func (s *Server) proxy(slug string, target *instance, https bool) *httputil.ReverseProxy {
+func (s *Server) proxy(slug string, target *instance) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Transport:     proxyTransport,
 		FlushInterval: -1, // SSE 必須即時送達。
 		Rewrite: func(p *httputil.ProxyRequest) {
-			p.SetURL(target.base)
+			p.SetURL(target.base)  // 同時補回工作區前綴。
 			p.Out.Host = p.In.Host // DBX 會比對 WebSocket 的 Origin 與 Host。
 			p.Out.Header.Del("Cookie")
 			for _, c := range p.In.Cookies() {
-				if name := strings.TrimPrefix(c.Name, "__Host-"); !strings.HasPrefix(name, "dbxgw_") && c.Name != dbxCookie {
+				if !isGatewayCookie(c.Name) && c.Name != dbxCookie {
 					p.Out.AddCookie(c)
 				}
 			}
@@ -258,7 +259,7 @@ func (s *Server) proxy(slug string, target *instance, https bool) *httputil.Reve
 			cookies := res.Cookies()
 			res.Header.Del("Set-Cookie")
 			for _, c := range cookies {
-				if c.Name != dbxCookie && !strings.HasPrefix(strings.TrimPrefix(c.Name, "__Host-"), "dbxgw_") {
+				if c.Name != dbxCookie && !isGatewayCookie(c.Name) {
 					res.Header.Add("Set-Cookie", c.String())
 				}
 			}
@@ -278,10 +279,10 @@ func (s *Server) proxy(slug string, target *instance, https bool) *httputil.Reve
 // proxyTransport 直接連線容器，不使用系統代理，也不限制查詢回應時間。
 var proxyTransport = &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 60 * time.Second, DisableCompression: true}
 
-// startEntry 建立瀏覽器綁定值，再前往入口取得一次性票據。綁定值可防止他人把票據貼給另一位用戶。
+// startEntry 建立瀏覽器綁定值（返回路徑不含工作區前綴），再前往入口取得一次性票據。綁定值可防止他人把票據貼給另一位用戶。
 func (s *Server) startEntry(w http.ResponseWriter, r *http.Request, slug string) {
 	nonce := randomToken()
-	http.SetCookie(w, secureCookie(nonceCookie, nonce, s.cfg.workspaceScheme == "https", 600))
+	http.SetCookie(w, secureCookie(nonceCookie, nonce, workspaceCookiePath(slug), s.cfg.https(), 600))
 	w.Header().Set("Cache-Control", "no-store")
 	query := url.Values{"workspace": {slug}, "nonce": {digest(nonce)}, "path": {localPath(r.URL.RequestURI())}}
 	http.Redirect(w, r, s.cfg.Portal.String()+"/enter?"+query.Encode(), http.StatusSeeOther)
@@ -298,7 +299,7 @@ func localPath(v string) string {
 
 // acceptTicket 兌換一次性票據並建立工作區會話，到期時間不超過入口會話。
 func (s *Server) acceptTicket(w http.ResponseWriter, r *http.Request, slug string) {
-	https := s.cfg.workspaceScheme == "https"
+	https, cookiePath := s.cfg.https(), workspaceCookiePath(slug)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	secret := randomToken()
@@ -311,7 +312,7 @@ func (s *Server) acceptTicket(w http.ResponseWriter, r *http.Request, slug strin
 			SELECT $4,p.digest,ticket.workspace_id,p.user_id,'',p.expires_at FROM ticket JOIN sessions p ON p.digest=ticket.parent AND p.expires_at>now()
 			RETURNING digest
 		) SELECT ticket.return_path FROM ticket, created`,
-		digest(r.URL.Query().Get("ticket")), digest(readCookie(r, nonceCookie, https)), slug, digest(secret)).Scan(&path)
+		digest(r.URL.Query().Get("ticket")), digest(readCookie(r, nonceCookie, cookiePath, https)), slug, digest(secret)).Scan(&path)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			slog.Error("兑换票据失败", "error", err)
@@ -319,9 +320,9 @@ func (s *Server) acceptTicket(w http.ResponseWriter, r *http.Request, slug strin
 		http.Redirect(w, r, s.cfg.Portal.String()+"/?notice=ticket", http.StatusSeeOther)
 		return
 	}
-	http.SetCookie(w, secureCookie(nonceCookie, "", https, -1))
-	http.SetCookie(w, secureCookie(workspaceCookie, secret, https, 0))
-	http.Redirect(w, r, localPath(path), http.StatusSeeOther)
+	http.SetCookie(w, secureCookie(nonceCookie, "", cookiePath, https, -1))
+	http.SetCookie(w, secureCookie(workspaceCookie, secret, cookiePath, https, 0))
+	http.Redirect(w, r, s.cfg.workspaceURL(slug, localPath(path)), http.StatusSeeOther)
 }
 
 // endSession 刪除入口會話及其全部工作區會話，並中斷進行中的連線。

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"sync"
 )
 
@@ -42,7 +43,10 @@ func (s *store) get(key string, once bool) string {
 
 // main 提供登入頁、換取 token 與帳號查詢三個端點。
 func main() {
-	const callback = "http://127.0.0.1:8359/idp/callback"
+	callback := os.Getenv("MOCKIAM_CALLBACK") // 由 compose.dev.yaml 依入口網址產生。
+	if callback == "" {
+		log.Fatal("缺少 MOCKIAM_CALLBACK")
+	}
 	s := &store{data: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /oauth/authorize", func(w http.ResponseWriter, r *http.Request) {

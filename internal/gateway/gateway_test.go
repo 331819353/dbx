@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"io"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +14,7 @@ import (
 
 // testConfig 建立不需外部服務的設定。
 func testConfig() Config {
-	return Config{workspaceScheme: "https", workspacePost: ".dbx.example.com", IdleTimeout: time.Minute, MasterKey: []byte("0123456789abcdef0123456789abcdef")}
+	return Config{Portal: &url.URL{Scheme: "http", Host: "192.168.1.20:8359"}, IdleTimeout: time.Minute, MasterKey: []byte("0123456789abcdef0123456789abcdef")}
 }
 
 // TestNewer 確認版本依數字比較，而不是依文字比較。
@@ -36,22 +38,89 @@ func TestLocalPath(t *testing.T) {
 	}
 }
 
-// TestHostAndOrigin 確認子網域解析與跨工作區來源檢查。
-func TestHostAndOrigin(t *testing.T) {
-	c := testConfig()
-	if slug, ok := c.slugFromHost("Wabc234.dbx.example.com"); !ok || slug != "wabc234" {
-		t.Fatal("合法主机未通过")
+// TestWorkspacePath 確認路徑解析，以及工作區與入口的分流不會混淆。
+func TestWorkspacePath(t *testing.T) {
+	if got := testConfig().workspaceURL("wabc234", "/a?b=1"); got != "http://192.168.1.20:8359/w/wabc234/a?b=1" {
+		t.Errorf("网址错误：%s", got)
 	}
-	for _, h := range []string{"a.b.dbx.example.com", "dbx.example.com", "wabc234.dbx.example.com.evil.com"} {
-		if _, ok := c.slugFromHost(h); ok {
-			t.Errorf("不应接受 %s", h)
+	for path, want := range map[string]string{"/w/wabc234": "wabc234", "/w/wabc234/": "wabc234", "/w/wabc234/api/x": "wabc234",
+		"/w/": "", "/w": "", "/w/WABC234/": "", "/w/../admin": "", "/admin/w/wabc234/": "", "/": ""} {
+		if slug, ok := ctlapi.SplitPath(path); ok != (want != "") || ok && slug != want {
+			t.Errorf("SplitPath(%q)=%q,%v", path, slug, ok)
 		}
 	}
-	s := &Server{cfg: c}
+	s := &Server{cfg: testConfig()}
+	for _, c := range []struct {
+		host, path, location string
+		code                 int
+	}{
+		{"evil.example:8359", "/w/wabc234/", "", http.StatusMisdirectedRequest},
+		{"192.168.1.20:9999", "/", "", http.StatusMisdirectedRequest},
+		{"192.168.1.20:8359", "/w/wabc234", "/w/wabc234/", http.StatusSeeOther},
+		{"192.168.1.20:8359", "/w/wabc234/login", "http://192.168.1.20:8359/signed-out", http.StatusSeeOther},
+		{"192.168.1.20:8359", "/w/wabc234/api/connection/list", "", http.StatusUnauthorized},
+	} {
+		r := httptest.NewRequest("GET", c.path, nil)
+		r.Host = c.host
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != c.code || w.Header().Get("Location") != c.location {
+			t.Errorf("%s%s：%d %q", c.host, c.path, w.Code, w.Header().Get("Location"))
+		}
+	}
+}
+
+// TestEntryCookie 確認未登入時跳轉到入口、返回路徑不含前綴，且 Cookie 只限該工作區。
+func TestEntryCookie(t *testing.T) {
+	for scheme, name := range map[string]string{"http": "dbxgw_nonce", "https": "__Secure-dbxgw_nonce"} {
+		cfg := testConfig()
+		cfg.Portal.Scheme = scheme
+		r := httptest.NewRequest("GET", "/w/wabc234/a?b=1", nil)
+		r.Host = cfg.Portal.Host
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		(&Server{cfg: cfg}).ServeHTTP(w, r)
+		target, _ := url.Parse(w.Header().Get("Location"))
+		cookies := w.Result().Cookies()
+		if target.Path != "/enter" || target.Query().Get("path") != "/a?b=1" || target.Query().Get("workspace") != "wabc234" {
+			t.Errorf("跳转错误：%s", target)
+		}
+		if len(cookies) != 1 || cookies[0].Name != name || cookies[0].Path != "/w/wabc234/" || cookies[0].Secure != (scheme == "https") {
+			t.Errorf("Cookie 错误：%v", cookies)
+		}
+	}
+	for name, want := range map[string]bool{"dbxgw_session": true, "__Host-dbxgw_session": true, "__Secure-dbxgw_workspace": true, "theme": false} {
+		if isGatewayCookie(name) != want {
+			t.Errorf("isGatewayCookie(%s)", name)
+		}
+	}
+}
+
+// TestProxyPath 確認轉發時補回工作區前綴，且閘道的 Cookie 不會送到 DBX。
+func TestProxyPath(t *testing.T) {
+	var path, cookie string
+	dbx := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		path, cookie = r.RequestURI, r.Header.Get("Cookie")
+	}))
+	defer dbx.Close()
+	base, _ := url.Parse(dbx.URL + ctlapi.BasePath("wabc234"))
+	r := httptest.NewRequest("GET", "/w/wabc234/api/a%2Fb?c=1", nil)
+	r.Header.Set("Cookie", "dbxgw_session=secret; dbxgw_workspace=secret; dbx_session=forged")
+	s := &Server{cfg: testConfig()}
+	http.StripPrefix("/w/wabc234", s.proxy("wabc234", &instance{base: base, cookie: "inner"})).ServeHTTP(httptest.NewRecorder(), r)
+	if path != "/w/wabc234/api/a%2Fb?c=1" || cookie != "dbx_session=inner" {
+		t.Errorf("转发错误：%s %s", path, cookie)
+	}
+}
+
+// TestOrigin 確認只接受相同 IP 與連接埠發來的請求。
+func TestOrigin(t *testing.T) {
+	s := &Server{cfg: testConfig()}
 	for _, x := range []struct {
 		origin, site string
 		want         bool
-	}{{"https://wabc234.dbx.example.com", "", true}, {"https://other.dbx.example.com", "", false}, {"null", "", false}, {"", "same-site", false}, {"", "same-origin", true}} {
+	}{{"http://192.168.1.20:8359", "", true}, {"http://192.168.1.20:9999", "", false}, {"http://evil.example", "", false}, {"null", "", false}, {"", "same-site", false}, {"", "same-origin", true}} {
 		r := httptest.NewRequest("POST", "/api/x", nil)
 		if x.origin != "" {
 			r.Header.Set("Origin", x.origin)
@@ -59,7 +128,7 @@ func TestHostAndOrigin(t *testing.T) {
 		if x.site != "" {
 			r.Header.Set("Sec-Fetch-Site", x.site)
 		}
-		if s.sameOrigin(r, "wabc234") != x.want {
+		if s.sameOrigin(r) != x.want {
 			t.Errorf("来源 %q %q", x.origin, x.site)
 		}
 	}

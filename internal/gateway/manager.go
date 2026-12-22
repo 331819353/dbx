@@ -26,7 +26,7 @@ const (
 	busyCPU     = 0.05 // 超過單核心 5% 視為仍有背景工作
 )
 
-// instance 是已通過健康檢查的容器位址，以及閘道代為登入取得的 DBX 會話。
+// instance 是已通過健康檢查的容器位址（含工作區網址前綴），以及閘道代為登入取得的 DBX 會話。
 type instance struct {
 	base   *url.URL
 	cookie string
@@ -182,7 +182,7 @@ func (m *manager) launch(ctx context.Context, w workspace) (*instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := &instance{base: &url.URL{Scheme: "http", Host: out.Address}}
+	in := &instance{base: &url.URL{Scheme: "http", Host: out.Address, Path: ctlapi.BasePath(w.Slug)}}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		probe, cancel := context.WithTimeout(ctx, 2*time.Second)

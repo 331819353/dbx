@@ -63,7 +63,14 @@ func TestAuthorizationURLAndConfig(t *testing.T) {
 			t.Errorf("invalid host was accepted or returned unsafe diagnostics: %v", err)
 		}
 	}
-	for _, callback := range []string{"http://[::1]/callback", "http://localhost/callback", "http://rulehub.example/callback", "//rulehub.example/callback"} {
+	for _, callback := range []string{"http://192.168.1.20:8359/callback", "http://10.0.0.5:8359/callback"} {
+		cfg := testConfig("https://iam.example")
+		cfg.RedirectURI = callback
+		if _, err := New(cfg); err != nil {
+			t.Errorf("rejected intranet callback %q: %v", callback, err)
+		}
+	}
+	for _, callback := range []string{"http://8.8.8.8/callback", "http://[fd00::1]/callback", "http://[::1]/callback", "http://localhost/callback", "http://rulehub.example/callback", "//rulehub.example/callback"} {
 		cfg := testConfig("https://iam.example")
 		cfg.RedirectURI = callback
 		if _, err := New(cfg); err == nil {

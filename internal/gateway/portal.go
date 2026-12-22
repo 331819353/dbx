@@ -172,7 +172,7 @@ func (s *Server) servePortal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u, err := s.store.portalUser(r.Context(), readCookie(r, portalCookie, s.cfg.Portal.Scheme == "https"))
+	u, err := s.store.portalUser(r.Context(), readCookie(r, portalCookie, "/", s.cfg.https()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		if r.URL.Path == "/enter/status" {
 			apiError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "请重新登录")
@@ -507,7 +507,7 @@ func (s *Server) postPortal(w http.ResponseWriter, r *http.Request, u user) {
 	switch {
 	case r.URL.Path == "/logout":
 		if err = s.endSession(r.Context(), u.Digest); err == nil {
-			http.SetCookie(w, secureCookie(portalCookie, "", s.cfg.Portal.Scheme == "https", -1))
+			http.SetCookie(w, secureCookie(portalCookie, "", "/", s.cfg.https(), -1))
 			http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
 			return
 		}

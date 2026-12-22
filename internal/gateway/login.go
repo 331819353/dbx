@@ -90,13 +90,13 @@ func (s *Server) completeLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if old := readCookie(r, portalCookie, https); old != "" {
+	if old := readCookie(r, portalCookie, "/", https); old != "" {
 		if err := s.endSession(r.Context(), digest(old)); err != nil {
 			slog.Error("清除旧会话失败", "error", err)
 		}
 	}
 	s.store.audit(r.Context(), grant.Account, "登录", "", "")
-	http.SetCookie(w, secureCookie(portalCookie, secret, https, 0))
+	http.SetCookie(w, secureCookie(portalCookie, secret, "/", https, 0))
 	http.Redirect(w, r, localPath(returnTo), http.StatusSeeOther)
 }
 

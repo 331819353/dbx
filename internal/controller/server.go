@@ -233,7 +233,7 @@ func (s *Server) ensure(r *http.Request) (any, error) {
 		return nil, err
 	}
 	name, network := containerName(slug), networkName(slug)
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%d|%d", in.Image, in.Volume, in.Password, s.cfg.MemoryBytes, s.cfg.NanoCPUs))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%d|%d|%s", in.Image, in.Volume, in.Password, s.cfg.MemoryBytes, s.cfg.NanoCPUs, ctlapi.BasePath(slug)))
 	spec := hex.EncodeToString(sum[:])
 	current, err := s.inspect(ctx, name)
 	if err != nil {
@@ -265,10 +265,11 @@ func (s *Server) ensure(r *http.Request) (any, error) {
 }
 
 // spec 產生容器設定：移除全部 Linux 特權、限制資源，且不對主機開放連接埠。
+// DBX_PUBLIC_BASE_PATH 是 DBX 官方設定，讓頁面、API 與 WebSocket 都位於該工作區的網址前綴之下。
 func (s *Server) spec(slug, spec string, in ctlapi.EnsureRequest) map[string]any {
 	return map[string]any{
 		"Image":  in.Image,
-		"Env":    []string{"DBX_PASSWORD=" + in.Password, "DBX_WEB_CAPTCHA=off", "DBX_BACKUP_ROOT=/app/data/backups"},
+		"Env":    []string{"DBX_PASSWORD=" + in.Password, "DBX_WEB_CAPTCHA=off", "DBX_BACKUP_ROOT=/app/data/backups", "DBX_PUBLIC_BASE_PATH=" + ctlapi.BasePath(slug)},
 		"Labels": map[string]string{managedLabel: "true", slugLabel: slug, specLabel: spec},
 		"HostConfig": map[string]any{
 			"Mounts":      []map[string]string{{"Type": "volume", "Source": in.Volume, "Target": "/app/data"}},
